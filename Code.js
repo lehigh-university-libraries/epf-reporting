@@ -5,6 +5,9 @@ const RETRIEVE_URL = BASE_URL + '/edsapi/publication/retrieve';
 
 const PUBLICATION_ID_PREFIX = 'edp';
 
+const STR_NO_EMBARGO = 'n/a';
+const STR_MULTIPLE = 'Multiple';
+
 const COLUMN_KBID = 1;
 
 let authToken;
@@ -46,7 +49,7 @@ function auth_getToken() {
       Accept: 'application/json'
     },
   })
-  console.log(response.getResponseCode() + ": " + response.getContentText());
+  // console.log(response.getResponseCode() + ": " + response.getContentText());
   const responseData = JSON.parse(response.getContentText());
   const authToken = responseData['AuthToken'];
   return authToken;
@@ -60,7 +63,7 @@ function auth_createSession(authToken) {
       'x-authenticationToken': authToken,
     },
   })
-  console.log(response.getResponseCode() + ": " + response.getContentText());
+  // console.log(response.getResponseCode() + ": " + response.getContentText());
   const responseData = JSON.parse(response.getContentText());
   const sessionToken = responseData['SessionToken'];
   return sessionToken;
@@ -92,17 +95,35 @@ function processRow(row) {
   const kbid = sheet.getRange(row, COLUMN_KBID).getValue();
   const record = getEpfRecord(kbid);
   const holdingsList = record['FullTextHoldings'];
+  const [vendorCoverage, vendorEmbargo] = parseHoldingsList(holdingsList);
+  writeToSheet(row, vendorCoverage, vendorEmbargo);
+}
+
+function parseHoldingsList(holdingsList) {
+  const vendorCoverage = {};
+  const vendorEmbargo = {};
   holdingsList.forEach((holdingsRecord) => {
     const facts = holdingsRecord['Facts'];
     const vendorFact = facts.filter((fact) => fact['Key'] == 'vendorid');
     const vendorId = vendorFact[0]['Value'];
     if (vendorIds.includes(vendorId)) {
       const coverage = parseCoverage(holdingsRecord);
+      const lastCoverage = vendorCoverage[vendorId] ?? false;
+      if (!lastCoverage) {
+        vendorCoverage[vendorId] = coverage;
+      }
+      else if (coverage != lastCoverage) {
+        vendorCoverage[vendorId] = STR_MULTIPLE;
+      }
+
       const embargo = parseEmbargo(holdingsRecord);
-      const coverageColumn = findCoverageColumn(vendorId);
-      sheet.getRange(row, coverageColumn, 1, 2).setValues([[coverage, embargo]]);
+      const lastEmbargo = vendorEmbargo[vendorId] ?? false;
+      if (STR_NO_EMBARGO != lastEmbargo) {
+        vendorEmbargo[vendorId] = embargo;
+      }
     }
   });
+  return [vendorCoverage, vendorEmbargo];
 }
 
 function getEpfRecord(kbid) {
@@ -114,7 +135,7 @@ function getEpfRecord(kbid) {
       'x-sessionToken': sessionToken,
     },
   })
-  console.log(response.getResponseCode() + ": " + response.getContentText());
+  // console.log(response.getResponseCode() + ": " + response.getContentText());
   const responseData = JSON.parse(response.getContentText());
   const record = responseData['Record'];
   return record;
@@ -127,10 +148,19 @@ function parseCoverage(holdingsRecord) {
 function parseEmbargo(holdingsRecord) {
   const embargo = holdingsRecord['Embargo'] ?? false;
   if (!embargo) {
-    return 'n/a';
+    return STR_NO_EMBARGO;
   }
   const embargoUnit = holdingsRecord['EmbargoUnit'];
   return embargo + ' ' + embargoUnit;
+}
+
+function writeToSheet(row, vendorCoverage, vendorEmbargo) {
+  vendorIds.forEach((vendorId) => {
+    const coverageColumn = findCoverageColumn(vendorId);
+    if (vendorCoverage[vendorId] ?? false) {
+      sheet.getRange(row, coverageColumn, 1, 2).setValues([[vendorCoverage[vendorId], vendorEmbargo[vendorId]]]);
+    }
+  });
 }
 
 function findCoverageColumn(vendorId) {
