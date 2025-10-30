@@ -7,6 +7,9 @@ const PUBLICATION_ID_PREFIX = 'edp';
 
 const STR_NO_EMBARGO = 'n/a';
 const STR_MULTIPLE = 'Multiple';
+const STR_YES = 'Y';
+
+const ROWS_BATCH = 100;
 
 const COLUMN_KBID = 1;
 
@@ -14,6 +17,7 @@ let authToken;
 let sessionToken;
 let sheet;
 let vendorIds;
+let dataLoadedColumn;
 
 function onOpen() {
   var ui = SpreadsheetApp.getUi();
@@ -72,12 +76,16 @@ function auth_createSession(authToken) {
 function processSheet() {
   sheet = SpreadsheetApp.getActiveSheet();
   vendorIds = initVendorIds();
-  const startRow = 2;
-  // const endRow = sheet.getLastRow();
-  const endRow = 5;
+  dataLoadedColumn = initDataLoadedColumn();
+  const startRow = determineStartRow();
+  if (!startRow) {
+    console.log('No rows left to process');
+  }
+  const endRow = Math.min(startRow + ROWS_BATCH, sheet.getLastRow());
   for (let row = startRow; row <= endRow; row++) {
     processRow(row);
   }
+  console.log('Done with all rows');
 }
 
 function initVendorIds() {
@@ -89,6 +97,24 @@ function initVendorIds() {
     .map((value) => value.substring(0, value.indexOf(' ')))
     .filter((value) => integerRegex.test(value));
   return ids;
+}
+
+function initDataLoadedColumn() {
+  const headerRange = sheet.getRange(1, 1, 1, sheet.getLastColumn());
+  const textFinder = headerRange.createTextFinder('Data Loaded');
+  const cell = textFinder.findNext();
+  return cell.getColumn();
+}
+
+function determineStartRow() {
+  const columnRange = sheet.getRange(1, dataLoadedColumn, sheet.getLastRow(), 1);
+  const columnValues = columnRange.getValues();
+  for (let i=0; i < columnValues.length; i++) {
+    if (columnValues[i][0] == '') {
+      return i + 1;
+    }
+  }
+  return false;
 }
 
 function processRow(row) {
@@ -161,6 +187,7 @@ function writeToSheet(row, vendorCoverage, vendorEmbargo) {
       sheet.getRange(row, coverageColumn, 1, 2).setValues([[vendorCoverage[vendorId], vendorEmbargo[vendorId]]]);
     }
   });
+  sheet.getRange(row, dataLoadedColumn).setValue(STR_YES);
 }
 
 function findCoverageColumn(vendorId) {
